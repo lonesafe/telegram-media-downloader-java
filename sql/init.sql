@@ -106,6 +106,8 @@ CREATE TABLE IF NOT EXISTS download_task (
     download_speed          DOUBLE DEFAULT 0.0 COMMENT 'MB/s',
     created_at              DATETIME,
     updated_at              DATETIME,
+    bot_chat_id             VARCHAR(32),
+    bot_message_id             VARCHAR(32),
     INDEX idx_chat_id (chat_id),
     INDEX idx_message_id (message_id),
     INDEX idx_status (status),

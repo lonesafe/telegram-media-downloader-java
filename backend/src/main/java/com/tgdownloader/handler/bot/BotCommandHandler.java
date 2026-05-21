@@ -53,6 +53,13 @@ public class BotCommandHandler {
     private final AtomicLong taskIdSeq = new AtomicLong(0);
     private volatile String language = "zh";
     private final Map<String, Long> usernameCache = new ConcurrentHashMap<>();
+    
+    /**
+     * 存储消息 ID 映射：localTempId -> serverAssignedId
+     * TDLib 发送消息后先返回本地临时 ID，服务器确认后通过 UpdateMessageSendSucceeded 返回永久 ID
+     */
+    private final ConcurrentHashMap<Long, Long> pendingMessageIds = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, Long> confirmedMessageIds = new ConcurrentHashMap<>();
 
     /**
      * 程序启动后执行：恢复未完成的下载任务的消息监控
@@ -221,6 +228,13 @@ public class BotCommandHandler {
                                 c.setEnabled(true);
                                 return chatConfigMapper.save(c);
                             });
+                    
+                    // 先检查任务是否已存在（避免 buildTask 返回 null 时误判为类型不支持）
+                    if (downloadTaskMapper.existsByChatIdAndMessageId(String.valueOf(msg.chatId), msg.id)) {
+                        sendTextMessage(chatId, "该消息已存在下载任务，跳过:\n链接: " + link);
+                        return;
+                    }
+                    
                     DownloadTask task = telegramUtils.buildTask(cfg, msg);
                     if (task == null) {
                         sendTextMessage(chatId, "该消息类型不在下载类型配置中，已跳过:\n链接: " + link);
@@ -587,6 +601,13 @@ public class BotCommandHandler {
                         c.setEnabled(true);
                         return chatConfigMapper.save(c);
                     });
+            
+            // 先检查任务是否已存在（避免 buildTask 返回 null 时误判为类型不支持）
+            if (downloadTaskMapper.existsByChatIdAndMessageId(String.valueOf(msg.chatId), msg.id)) {
+                sendTextMessage(chatId, "该消息已存在下载任务，跳过:\n链接: " + link);
+                return;
+            }
+            
             DownloadTask task = telegramUtils.buildTask(cfg, msg);
             if (task == null) {
                 sendTextMessage(chatId, "该消息类型不在下载类型配置中，已跳过:\n链接: " + link);
@@ -772,14 +793,29 @@ public class BotCommandHandler {
     }
 
     /**
-     * 发送文本消息（同步方式，返回消息 ID）
+     * 处理消息发送成功事件（由 BotClientService 调用）
+     * TDLib 发送消息后先返回本地临时 ID，服务器确认后触发此回调。
+     * 我们将本地临时 ID 映射为服务器永久 ID，后续编辑消息时使用永久 ID。
+     * 
+     * @param oldMessageId 本地临时消息 ID
+     * @param newMessage 包含服务器永久 ID 的消息对象
+     */
+    public void onMessageSendSucceeded(long oldMessageId, TdApi.Message newMessage) {
+        confirmedMessageIds.put(oldMessageId, newMessage.id);
+        pendingMessageIds.remove(oldMessageId);
+        log.info("消息发送确认: tempId={} -> serverId={} chatId={}", oldMessageId, newMessage.id, newMessage.chatId);
+    }
+
+    /**
+     * 发送文本消息（同步方式，返回服务器确认的消息 ID）
      * <p>
      * 使用 CompletableFuture 等待 TDLib 响应，获取发送的消息 ID。
+     * 然后等待 UpdateMessageSendSucceeded 事件获取服务器永久 ID。
      * </p>
      * 
      * @param chatId 聊天 ID
      * @param text 消息文本
-     * @return 消息 ID（发送失败时返回 null）
+     * @return 服务器确认的消息 ID（发送失败时返回 null）
      */
     public Long sendTextMessage(long chatId, String text) {
         if (botClient == null) {
@@ -795,20 +831,37 @@ public class BotCommandHandler {
             txtMsg.clearDraft = false;
             req.inputMessageContent = txtMsg;
             
-            // 使用 CompletableFuture 等待响应
-            CompletableFuture<Long> future = new CompletableFuture<>();
+            // 第一步：发送消息，获取本地临时 ID
+            CompletableFuture<Long> sendFuture = new CompletableFuture<>();
             botClient.send(req, result -> {
                 if (result.isError()) {
                     log.warn("Bot 发送失败: {}", result.getError().message);
-                    future.complete(null);
+                    sendFuture.complete(null);
                 } else {
-                    TdApi.Message sentMsg = (TdApi.Message) result.get();
-                    future.complete(sentMsg.id);
+                    TdApi.Message sentMsg = result.get();
+                    long tempId = sentMsg.id;
+                    log.info("消息已发送(待确认): tempId={} chatId={}", tempId, chatId);
+                    pendingMessageIds.put(tempId, tempId);
+                    sendFuture.complete(tempId);
                 }
             });
             
-            // 等待最多 5 秒
-            return future.get(5, TimeUnit.SECONDS);
+            Long tempId = sendFuture.get(5, TimeUnit.SECONDS);
+            if (tempId == null) return null;
+            
+            // 第二步：等待服务器确认，获取永久 ID（最多等待 3 秒）
+            for (int i = 0; i < 30; i++) {
+                Long serverId = confirmedMessageIds.remove(tempId);
+                if (serverId != null) {
+                    log.info("消息发送确认: tempId={} -> serverId={}", tempId, serverId);
+                    return serverId;
+                }
+                Thread.sleep(100);
+            }
+            
+            // 超时未确认，返回临时 ID（可能会编辑失败）
+            log.warn("消息发送未在 3 秒内确认，使用临时 ID: tempId={}", tempId);
+            return tempId;
         } catch (Exception e) {
             log.error("发送消息失败 chatId={}: {}", chatId, e.getMessage());
             return null;
@@ -834,13 +887,21 @@ public class BotCommandHandler {
             TdApi.EditMessageText req = new TdApi.EditMessageText();
             req.chatId = chatId;
             req.messageId = messageId;
+            req.replyMarkup = null;  // ⚠️ 关键：必须显式设置 null
             TdApi.InputMessageText txtMsg = new TdApi.InputMessageText();
             txtMsg.text = new TdApi.FormattedText(newText, null);
             txtMsg.linkPreviewOptions = null;
             txtMsg.clearDraft = false;
             req.inputMessageContent = txtMsg;
+            
+            log.debug("编辑消息: chatId={} messageId={}", chatId, messageId);
+            
             botClient.send(req, result -> {
-                if (result.isError()) log.warn("编辑消息失败: {}", result.getError().message);
+                if (result.isError()) {
+                    log.warn("编辑消息失败: {} (chatId={}, messageId={})", result.getError().message, chatId, messageId);
+                } else {
+                    log.debug("消息编辑成功: chatId={} messageId={}", chatId, messageId);
+                }
             });
         } catch (Exception e) {
             log.error("编辑消息失败 chatId={} messageId={}: {}", chatId, messageId, e.getMessage());

@@ -32,6 +32,8 @@ logging:
   level:
     root: INFO
     com.tgdownloader: INFO
+    org.mybatis: ERROR
+    com.tgdownloader.mapper: ERROR
   file:
     name: ./logs/tgdownloader.log
 

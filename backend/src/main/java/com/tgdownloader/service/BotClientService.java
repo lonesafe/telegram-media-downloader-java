@@ -83,6 +83,13 @@ public class BotClientService {
             commandHandler.handleForwardCheck(message);
         });
 
+        // 消息发送成功回调 → 记录服务器确认的永久消息 ID
+        // TDLib 发送消息后先返回本地临时 ID，服务器确认后触发此事件
+        // 我们将本地临时 ID 映射为服务器永久 ID，后续编辑消息时使用永久 ID
+        builder.addUpdateHandler(TdApi.UpdateMessageSendSucceeded.class, update -> {
+            commandHandler.onMessageSendSucceeded(update.oldMessageId, update.message);
+        });
+
         this.botClient = builder.build(AuthenticationSupplier.bot(token));
         commandHandler.setBotClient(this.botClient);
 
