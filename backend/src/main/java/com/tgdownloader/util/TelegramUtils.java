@@ -82,6 +82,7 @@ public class TelegramUtils {
         task.setChatConfigId(cfg.getId());
         task.setStatus(DownloadStatus.PENDING.name());
         task.setStartedAt(LocalDateTime.now());
+        task.setTotalTask(1); // 单条任务默认总数为 1
 
         // 文件名
         FileRef fr = getFileRef(msg);

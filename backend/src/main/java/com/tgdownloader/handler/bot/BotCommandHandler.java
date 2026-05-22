@@ -107,7 +107,7 @@ public class BotCommandHandler {
                                     String finalMsg = "下载完成：\n" +
                                                      "🆔 task id: " + taskId + "\n" +
                                                      "📥 下载: " + fmtSize(currentTask.getFileSize() != null ? currentTask.getFileSize() : 0) + "\n" +
-                                                     "├─ 📁 总数: 1\n" +
+                                                     "├─ 📁 总数: " + (currentTask.getTotalTask() != null ? currentTask.getTotalTask() : 1) + "\n" +
                                                      "├─ ✅ 成功: " + ("SUCCESS_DOWNLOAD".equals(status) ? 1 : 0) + "\n" +
                                                      "├─ ❌ 失败: " + ("FAILED_DOWNLOAD".equals(status) ? 1 : 0) + "\n" +
                                                      "└─ ⏩ 跳过: " + ("SKIP_DOWNLOAD".equals(status) ? 1 : 0);
@@ -127,11 +127,11 @@ public class BotCommandHandler {
                                         if (Math.abs(progress - previousProgress) >= 5 || previousProgress == -1) {
                                             String fileName = currentTask.getFileName() != null ? 
                                                                      currentTask.getFileName() : "unknown";
-                                            
+                                            int totalCount = currentTask.getTotalTask() != null ? currentTask.getTotalTask() : 1;
                                             String progressMsg = "下载中：\n" +
                                                                              "🆔 task id: " + taskId + "\n" +
                                                                              "📥 下载: " + fmtSize(downloaded) + "\n" +
-                                                                             "├─ 📁 总数: 1\n" +
+                                                                             "├─ 📁 总数: " + totalCount + "\n" +
                                                                              "├─ ✅ 成功: 0\n" +
                                                                              "├─ ❌ 失败: 0\n" +
                                                                              "└─ ⏩ 跳过: 0\n\n" +
@@ -243,10 +243,11 @@ public class BotCommandHandler {
                     downloadCoreService.startDownload(task);
                     
                     // 发送初始消息并记录消息 ID
+                    int totalCount = task.getTotalTask() != null && task.getTotalTask() > 0 ? task.getTotalTask() : 1;
                     String initMsg = "任务提交：\n" +
                                    "🆔 task id: " + task.getId() + "\n" +
                                    "📥 下载: 0.0b\n" +
-                                   "├─ 📁 总数: 1\n" +
+                                   "├─ 📁 总数: " + totalCount + "\n" +
                                    "├─ ✅ 成功: 0\n" +
                                    "├─ ❌ 失败: 0\n" +
                                    "└─ ⏩ 跳过: 0";
@@ -284,10 +285,11 @@ public class BotCommandHandler {
                                         "SKIP_DOWNLOAD".equals(status)) {
                                         
                                         // 下载完成，编辑最终消息
+                                        int finalCount = currentTask.getTotalTask() != null ? currentTask.getTotalTask() : 1;
                                         String finalMsg = "下载完成：\n" +
                                                          "🆔 task id: " + taskId + "\n" +
                                                          "📥 下载: " + fmtSize(currentTask.getFileSize() != null ? currentTask.getFileSize() : 0) + "\n" +
-                                                         "├─ 📁 总数: 1\n" +
+                                                         "├─ 📁 总数: " + finalCount + "\n" +
                                                          "├─ ✅ 成功: " + ("SUCCESS_DOWNLOAD".equals(status) ? 1 : 0) + "\n" +
                                                          "├─ ❌ 失败: " + ("FAILED_DOWNLOAD".equals(status) ? 1 : 0) + "\n" +
                                                          "└─ ⏩ 跳过: " + ("SKIP_DOWNLOAD".equals(status) ? 1 : 0);
@@ -308,10 +310,11 @@ public class BotCommandHandler {
                                                 String fileName = currentTask.getFileName() != null ? 
                                                                  currentTask.getFileName() : "unknown";
                                                 
+                                                int progressCount = currentTask.getTotalTask() != null ? currentTask.getTotalTask() : 1;
                                                 String progressMsg = "下载中：\n" +
                                                                      "🆔 task id: " + taskId + "\n" +
                                                                      "📥 下载: " + fmtSize(downloaded) + "\n" +
-                                                                     "├─ 📁 总数: 1\n" +
+                                                                     "├─ 📁 总数: " + progressCount + "\n" +
                                                                      "├─ ✅ 成功: 0\n" +
                                                                      "├─ ❌ 失败: 0\n" +
                                                                      "└─ ⏩ 跳过: 0\n\n" +
@@ -616,15 +619,17 @@ public class BotCommandHandler {
             downloadCoreService.startDownload(task);
             
             // 发送初始消息并记录消息 ID
+            int totalCount = task.getTotalTask() != null && task.getTotalTask() > 0 ? task.getTotalTask() : 1;
+            log.info("发送初始消息");
             String initMsg = "任务提交：\n" +
                            "🆔 task id: " + task.getId() + "\n" +
                            "📥 下载: 0.0b\n" +
-                           "├─ 📁 总数: 1\n" +
+                           "├─ 📁 总数: " + totalCount + "\n" +
                            "├─ ✅ 成功: 0\n" +
                            "├─ ❌ 失败: 0\n" +
                            "└─ ⏩ 跳过: 0";
             Long botMsgId = sendTextMessage(chatId, initMsg);
-            
+            log.info("初始消息id:{}",botMsgId);
             // 保存 botChatId 和 botMessageId 到数据库（支持重启后继续更新消息）
             if (botMsgId != null) {
                 task.setBotChatId(chatId);
@@ -657,10 +662,11 @@ public class BotCommandHandler {
                                 "SKIP_DOWNLOAD".equals(status)) {
                                 
                                 // 下载完成，编辑最终消息
+                                int finalCount = currentTask.getTotalTask() != null ? currentTask.getTotalTask() : 1;
                                 String finalMsg = "下载完成：\n" +
                                                  "🆔 task id: " + taskId + "\n" +
                                                  "📥 下载: " + fmtSize(currentTask.getFileSize() != null ? currentTask.getFileSize() : 0) + "\n" +
-                                                 "├─ 📁 总数: 1\n" +
+                                                 "├─ 📁 总数: " + finalCount + "\n" +
                                                  "├─ ✅ 成功: " + ("SUCCESS_DOWNLOAD".equals(status) ? 1 : 0) + "\n" +
                                                  "├─ ❌ 失败: " + ("FAILED_DOWNLOAD".equals(status) ? 1 : 0) + "\n" +
                                                  "└─ ⏩ 跳过: " + ("SKIP_DOWNLOAD".equals(status) ? 1 : 0);
@@ -681,10 +687,11 @@ public class BotCommandHandler {
                                         String fileName = currentTask.getFileName() != null ? 
                                                                  currentTask.getFileName() : "unknown";
                                         
+                                        int progressCount = currentTask.getTotalTask() != null ? currentTask.getTotalTask() : 1;
                                         String progressMsg = "下载中：\n" +
                                                                      "🆔 task id: " + taskId + "\n" +
                                                                      "📥 下载: " + fmtSize(downloaded) + "\n" +
-                                                                     "├─ 📁 总数: 1\n" +
+                                                                     "├─ 📁 总数: " + progressCount + "\n" +
                                                                      "├─ ✅ 成功: 0\n" +
                                                                      "├─ ❌ 失败: 0\n" +
                                                                      "└─ ⏩ 跳过: 0\n\n" +
