@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * 收藏夹控制器
@@ -64,10 +65,17 @@ public class SavedMessagesController {
     public ApiResponse<Map<String, Object>> scan(@RequestBody(required = false) Map<String, Object> body) {
         try {
             long fromId = 0;
-            if (body != null && body.get("fromMessageId") != null)
+            if (body != null && body.get("fromMessageId") != null) {
                 fromId = ((Number) body.get("fromMessageId")).longValue();
+            } else {
+                // 未指定 fromMessageId 时，自动从断点续扫
+                var cfg = savedMessages.getConfigMapper().findByConfigName("default").orElse(null);
+                if (cfg != null && cfg.getSavedMessagesLastScanMessageId() != null) {
+                    fromId = cfg.getSavedMessagesLastScanMessageId();
+                }
+            }
             int count = savedMessages.scanAll(fromId);
-            return ApiResponse.success(Map.of("scanned", count));
+            return ApiResponse.success(Map.of("scanned", count, "fromMessageId", fromId));
         } catch (Exception e) {
             return ApiResponse.error("扫描失败: " + e.getMessage());
         }

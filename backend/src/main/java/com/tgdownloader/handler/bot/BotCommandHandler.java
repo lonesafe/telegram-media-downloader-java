@@ -85,7 +85,7 @@ public class BotCommandHandler {
                     log.info("恢复任务 {} 的消息监控 (chatId={}, msgId={})", taskId, botChatId, botMessageId);
                     
                     // 重新启动监控线程
-                    CompletableFuture.runAsync(() -> {
+                    new Thread(() -> {
                         try {
                             boolean completed = false;
                             int previousProgress = -1;
@@ -151,7 +151,7 @@ public class BotCommandHandler {
                         } catch (Exception e) {
                             log.error("恢复监控线程失败 taskId={}", taskId, e);
                         }
-                    });
+                    }).start();
                 }
             }
         } catch (Exception e) {
@@ -213,7 +213,7 @@ public class BotCommandHandler {
         String link = args[1];
         long startId = args.length > 2 ? parseMsgId(args[2]) : 0;
         long endId = args.length > 3 ? parseMsgId(args[3]) : 0;
-        CompletableFuture.runAsync(() -> {
+        new Thread(() -> {
             try {
                 if (endId == 0 && startId == 0) {
                     TdApi.Message msg = resolveMessageFromLink(link);
@@ -266,7 +266,7 @@ public class BotCommandHandler {
                         final long botChatId = chatId;
                         final long botMessageId = botMsgId;
                         
-                        CompletableFuture.runAsync(() -> {
+                        new Thread(() -> {
                             try {
                                 boolean completed = false;
                                 int previousProgress = -1;
@@ -334,7 +334,7 @@ public class BotCommandHandler {
                             } catch (Exception e) {
                                 log.error("监控下载进度失败 taskId={}", task.getId(), e);
                             }
-                        });
+                        }).start();
                     }
                 } else {
                     String baseUrl = extractBaseUrl(link);
@@ -377,7 +377,7 @@ public class BotCommandHandler {
                 log.error("下载失败", e);
                 sendTextMessage(chatId, "下载失败: " + e.getMessage());
             }
-        });
+        }).start();
     }
 
     private String extractBaseUrl(String link) {
@@ -398,7 +398,7 @@ public class BotCommandHandler {
         String srcLink = args[1], dstLink = args[2];
         long startId = args.length > 3 ? parseMsgId(args[3]) : 0;
         long endId = args.length > 4 ? parseMsgId(args[4]) : 0;
-        CompletableFuture.runAsync(() -> {
+        new Thread(() -> {
             ResolvedLink src = resolveLinkSync(srcLink);
             ResolvedLink dst = resolveLinkSync(dstLink);
             if (src == null || dst == null) {
@@ -446,7 +446,7 @@ public class BotCommandHandler {
                 }
                 sendTextMessage(chatId, "转发完成\n成功: " + ok + "\n失败: " + fail);
             }
-        });
+        }).start();
     }
 
     // ========== /listen_forward ==========
@@ -455,7 +455,7 @@ public class BotCommandHandler {
             sendTextMessage(chatId, "格式:\n/listen_forward <源链接> <目标链接>\n/listen_forward <源链接> <目标链接> [过滤器]");
             return;
         }
-        CompletableFuture.runAsync(() -> {
+        new Thread(() -> {
             ResolvedLink src = resolveLinkSync(args[1]);
             ResolvedLink dst = resolveLinkSync(args[2]);
             if (src == null || dst == null) {
@@ -466,7 +466,7 @@ public class BotCommandHandler {
             long taskId = taskIdSeq.incrementAndGet();
             listenTasks.put(taskId, new ListenTask(taskId, src.realChatId, dst.realChatId, filter));
             sendTextMessage(chatId, "已启动监听任务 #" + taskId + "\n源: " + src.realChatId + "\n目标: " + dst.realChatId + "\n过滤: " + filter);
-        });
+        }).start();
     }
 
     // ========== /stop ==========
@@ -579,19 +579,19 @@ public class BotCommandHandler {
             sendTextMessage(chatId, "格式:\n/get_info <链接>");
             return;
         }
-        CompletableFuture.runAsync(() -> {
+        new Thread(() -> {
             TdApi.Message msg = resolveMessageFromLink(args[1]);
             if (msg == null) {
                 sendTextMessage(chatId, "无法获取消息信息，请检查链接是否有效");
                 return;
             }
             sendTextMessage(chatId, buildMessageInfoText(msg));
-        });
+        }).start();
     }
 
     // ========== 直接链接下载 ==========
     private void downloadByLink(long chatId, String link) {
-        CompletableFuture.runAsync(() -> {
+        new Thread(() -> {
             TdApi.Message msg = resolveMessageFromLink(link);
             if (msg == null) {
                 sendTextMessage(chatId, "解析链接失败");
@@ -643,7 +643,7 @@ public class BotCommandHandler {
                 final long botChatId = chatId;
                 final long botMessageId = botMsgId;
                 
-                CompletableFuture.runAsync(() -> {
+                new Thread(() -> {
                     try {
                         boolean completed = false;
                         int previousProgress = -1;
@@ -711,9 +711,9 @@ public class BotCommandHandler {
                     } catch (Exception e) {
                         log.error("监控下载进度失败 taskId={}", task.getId(), e);
                     }
-                });
+                }).start();
             }
-        });
+        }).start();
     }
 
     // ========== 工具方法 ==========

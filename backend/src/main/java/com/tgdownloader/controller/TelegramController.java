@@ -103,12 +103,15 @@ public class TelegramController {
         }
 
         if (!wasEnabled && nowEnabled) {
-            log.info("启用收藏夹扫描..");
-            try {
-                savedMessagesService.scanAll(0);
-            } catch (Exception e) {
-                log.error("扫描收藏夹失败 {}", e.getMessage());
-            }
+            log.info("启用收藏夹扫描（异步）..");
+            // 异步执行 scanAll，避免阻塞 REST 线程导致前端超时
+            new Thread(() -> {
+                try {
+                    savedMessagesService.scanAll(0);
+                } catch (Exception e) {
+                    log.error("扫描收藏夹失败: {}", e.getMessage());
+                }
+            }, "SavedMessagesScan-" + System.currentTimeMillis()).start();
         }
 
         return ApiResponse.success(saved);

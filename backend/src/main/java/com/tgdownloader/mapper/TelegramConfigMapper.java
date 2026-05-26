@@ -21,6 +21,9 @@ public interface TelegramConfigMapper {
 
     void update(TelegramConfig entity);
 
+    void updateSavedMessagesLastScanMessageId(@Param("configName") String configName,
+                                               @Param("lastScanMessageId") Long lastScanMessageId);
+
     default TelegramConfig save(TelegramConfig entity) {
         if (entity.getId() == null) {
             insert(entity);

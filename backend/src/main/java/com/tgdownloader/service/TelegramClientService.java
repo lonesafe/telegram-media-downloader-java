@@ -480,17 +480,42 @@ public class TelegramClientService {
 
     /**
      * 执行文件下载（内部方法）
+     * <p>
+     * 增加了重试逻辑和更长的超时时间，避免因 Telegram 服务器响应慢而超时。
+     * </p>
      */
     private DownloadResult doDownloadFile(TelegramUtils.FileRef fileRef, BiConsumer<Long, Long> onProgress) throws Exception {
         int fileId = fileRef.fileId();
         log.info("开始下载: fileId={}, fileName={}, size={}", fileId, fileRef.fileName(), fileRef.fileSize());
 
-        client.send(new TdApi.DownloadFile(fileId, 16, 0, 0, false)).get(10, TimeUnit.SECONDS);
+        // DownloadFile 超时 30 秒（Telegram 服务器响应可能较慢），重试 3 次
+        int downloadRetry = 3;
+        int downloadTimeoutSec = 30;
+        for (int i = 1; i <= downloadRetry; i++) {
+            try {
+                client.send(new TdApi.DownloadFile(fileId, 16, 0, 0, false)).get(downloadTimeoutSec, TimeUnit.SECONDS);
+                break;
+            } catch (Exception e) {
+                if (i == downloadRetry) {
+                    throw new RuntimeException("DownloadFile 重试 " + downloadRetry + " 次后仍失败: " + e.getMessage(), e);
+                }
+                log.warn("DownloadFile 第 {} 次失败，{}ms 后重试: {}", i, i * 2000, e.getMessage());
+                Thread.sleep(i * 2000L);
+            }
+        }
 
         long lastReported = 0;
         while (true) {
             Thread.sleep(500);
-            TdApi.File file = client.send(new TdApi.GetFile(fileId)).get(10, TimeUnit.SECONDS);
+            // GetFile 超时 30 秒，容忍 Telegram 响应慢
+            TdApi.File file;
+            try {
+                file = client.send(new TdApi.GetFile(fileId)).get(30, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                log.warn("GetFile 超时，重新发起 DownloadFile: fileId={}", fileId);
+                client.send(new TdApi.DownloadFile(fileId, 16, 0, 0, false)).get(30, TimeUnit.SECONDS);
+                continue;
+            }
 
             long downloaded = file.local.downloadedSize;
             long total = file.size;
@@ -515,9 +540,9 @@ public class TelegramClientService {
             }
 
             if (file.local.canBeDownloaded && !file.local.isDownloadingActive) {
-                // TDLib 可能因为错误停止了下载
+                // TDLib 可能因为错误停止了下载，重试 DownloadFile
                 log.warn("下载意外停止，重新发起: fileId={}", fileId);
-                client.send(new TdApi.DownloadFile(fileId, 16, 0, 0, false)).get(10, TimeUnit.SECONDS);
+                client.send(new TdApi.DownloadFile(fileId, 16, 0, 0, false)).get(30, TimeUnit.SECONDS);
             }
         }
     }

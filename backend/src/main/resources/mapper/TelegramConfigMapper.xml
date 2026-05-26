@@ -120,4 +120,11 @@
         WHERE id = #{id}
     </update>
 
+    <!-- 仅更新收藏夹扫描断点消息 ID（断点续扫） -->
+    <update id="updateSavedMessagesLastScanMessageId">
+        UPDATE telegram_config
+        SET saved_messages_last_scan_message_id = #{lastScanMessageId}, updated_at = NOW()
+        WHERE config_name = #{configName}
+    </update>
+
 </mapper>

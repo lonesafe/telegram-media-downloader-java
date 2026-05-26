@@ -46,6 +46,7 @@ public class SavedMessagesService {
     public int scanAll(long fromMsgId) {
         int found = 0;
         int limit = 100; // 最大值
+        long lastMsgId = fromMsgId;
 
         while (true) {
             // 使用 SearchSavedMessages 替代 GetSavedMessagesTopicHistory
@@ -79,6 +80,10 @@ public class SavedMessagesService {
                 found++;
             }
 
+            // 每批次保存断点，崩溃后可从中断处恢复
+            lastMsgId = messages[messages.length - 1].id;
+            updateLastScanMessageId(lastMsgId);
+
             if (messages.length < limit) {
                 break;
             }
@@ -87,6 +92,17 @@ public class SavedMessagesService {
             fromMsgId = messages[messages.length - 1].id;
         }
         return found;
+    }
+
+    /**
+     * 保存扫描断点消息 ID，支持崩溃后从断点恢复。
+     */
+    private void updateLastScanMessageId(long messageId) {
+        try {
+            configMapper.updateSavedMessagesLastScanMessageId("default", messageId);
+        } catch (Exception e) {
+            log.warn("保存收藏夹扫描断点失败: {}", e.getMessage());
+        }
     }
 
     private boolean hasMedia(TdApi.Message msg) {
@@ -142,10 +158,21 @@ public class SavedMessagesService {
     }
 
     public void performInitScan() {
-        TelegramConfig cfg = configMapper.findByConfigName("default").orElse(null);
-        if (cfg == null || !Boolean.TRUE.equals(cfg.getSavedMessagesEnabled())) return;
-        int found = scanAll(0);
-        log.info("收藏夹初始扫描完成，创建 {} 个任务，触发下载队列", found);
-        startPending();
+        // 异步执行，避免阻塞 TDLib 线程导致下载超时
+        new Thread(() -> {
+            try {
+                TelegramConfig cfg = configMapper.findByConfigName("default").orElse(null);
+                if (cfg == null || !Boolean.TRUE.equals(cfg.getSavedMessagesEnabled())) return;
+                // 从断点续扫，避免每次重连都全量扫描
+                long fromMsgId = cfg.getSavedMessagesLastScanMessageId() != null
+                        ? cfg.getSavedMessagesLastScanMessageId() : 0;
+                log.info("开始收藏夹扫描，从 msgId={} 续扫", fromMsgId);
+                int found = scanAll(fromMsgId);
+                log.info("收藏夹初始扫描完成，创建 {} 个任务，触发下载队列", found);
+                startPending();
+            } catch (Exception e) {
+                log.error("收藏夹初始扫描异常: {}", e.getMessage());
+            }
+        }, "SavedMessagesInitScan").start();
     }
 }
