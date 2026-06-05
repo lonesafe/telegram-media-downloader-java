@@ -18,6 +18,8 @@ import com.tgdownloader.event.DownloadProgressEvent;
 import jakarta.annotation.PostConstruct;
 import java.io.File;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -552,42 +554,51 @@ public class DownloadCoreService {
                 targetDirFile.mkdirs();
             }
 
-            // 检查目标文件是否已存在（已存在则跳过）
+            // 检查目标文件是否已存在，存在则自动加 (1)(2)... 后缀
             File targetFile = new File(targetDir + File.separator + newFileName);
+            File tempFile = new File(result.localPath());
             log.info("文件将保存到：{}", targetFile.getAbsolutePath());
             if (targetFile.exists()) {
-                log.info("文件已存在，跳过: {}", targetFile.getAbsolutePath());
-                task.setSkipTask(task.getSkipTask() + 1);
-                task.setStatus(DownloadStatus.SKIP_DOWNLOAD.name());
-                task.setFinishedAt(LocalDateTime.now());
-                telegramUtils.saveTask(task);
-                // 删除临时文件
-                new File(result.localPath()).delete();
-                return;
+                targetFile = findAvailableFileName(targetFile);
+                newFileName = targetFile.getName();
+                log.info("文件名冲突，自动重命名为: {}", newFileName);
             }
 
             // 如果配置了独立的保存路径，将文件移动过去
             if (savePath != null && !savePath.isEmpty() && !savePath.equals(result.localPath().substring(0, result.localPath().lastIndexOf(File.separator) + 1))) {
-                File tempFile = new File(result.localPath());
-                if (tempFile.renameTo(targetFile)) {
-                    newLocalPath = targetFile.getAbsolutePath();
-                    Files.setLastModifiedTime(targetFile.toPath(), FileTime.from(Instant.now()));
-                    log.info("文件移动到保存目录: {} → {}", result.localPath(), newLocalPath);
-                } else {
-                    log.warn("文件移动失败，使用临时路径: {}", result.localPath());
-                    newLocalPath = result.localPath();
+
+                try{
+                   boolean d= tempFile.renameTo(targetFile);
+                    if (d) {
+                        newLocalPath = targetFile.getAbsolutePath();
+                        Files.setLastModifiedTime(targetFile.toPath(), FileTime.from(Instant.now()));
+                        log.info("文件移动到保存目录: {} → {}", result.localPath(), newLocalPath);
+                    } else {
+                        log.warn("文件移动失败，使用临时路径: {}", result.localPath());
+                        newLocalPath = result.localPath();
+                    }
+                }catch (Exception fe){
+                    log.warn("文件移动失败，使用临时路径: {}", result.localPath(),fe);
+                    log.error("文件移动失败",fe);
+
                 }
+
             } else {
                 // 同目录重命名
                 File oldFile = new File(result.localPath());
                 File newFile = new File(newLocalPath.substring(0, newLocalPath.lastIndexOf(File.separator) + 1) + newFileName);
-                if (oldFile.renameTo(newFile)) {
-                    Files.setLastModifiedTime(newFile.toPath(), FileTime.from(Instant.now()));
-                    newLocalPath = newFile.getAbsolutePath();
-                    log.info("文件重命名: {} → {}", result.fileName(), newFileName);
-                } else {
-                    log.warn("文件重命名失败，使用原文件名: {}", result.localPath());
+                try{
+                    if (oldFile.renameTo(newFile)) {
+                        Files.setLastModifiedTime(newFile.toPath(), FileTime.from(Instant.now()));
+                        newLocalPath = newFile.getAbsolutePath();
+                        log.info("文件重命名: {} → {}", result.fileName(), newFileName);
+                    } else {
+                        log.warn("文件重命名失败，使用原文件名: {}", result.localPath());
+                    }
+                } catch (Exception e) {
+                    log.warn("文件重命名失败，使用原文件名: {}", result.localPath(),e);
                 }
+
             }
 
             task.setFileName(newFileName);
@@ -629,6 +640,27 @@ public class DownloadCoreService {
             queuedOrRunning.remove(task.getId());
             taskSpeedTracker.remove(task.getId());
         }
+    }
+
+    /**
+     * 文件名冲突时自动加 (1)(2)... 后缀，直到找到可用的文件名
+     * 例如 video.mp4 → video (1).mp4 → video (2).mp4
+     */
+    private File findAvailableFileName(File file) {
+        String path = file.getAbsolutePath();
+        String name = file.getName();
+        int dotIdx = name.lastIndexOf('.');
+        String baseName = dotIdx > 0 ? name.substring(0, dotIdx) : name;
+        String ext = dotIdx > 0 ? name.substring(dotIdx) : "";
+        String dir = path.substring(0, path.length() - name.length());
+
+        int counter = 1;
+        File candidate;
+        do {
+            candidate = new File(dir + baseName + " (" + counter + ")" + ext);
+            counter++;
+        } while (candidate.exists() && counter < 1000);
+        return candidate;
     }
 
     private static String fmtSize(long bytes) {
