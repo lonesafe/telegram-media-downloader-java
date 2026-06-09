@@ -16,10 +16,12 @@ import org.springframework.context.ApplicationEventPublisher;
 import com.tgdownloader.event.DownloadProgressEvent;
 
 import jakarta.annotation.PostConstruct;
+
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -53,7 +55,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *   <li>速度计算 → 通过 WebSocket 推送到前端</li>
  * </ol>
  * </p>
- * 
+ *
  * @author Telegram Media Downloader
  * @version 1.0.0
  * @since 2024
@@ -61,58 +63,96 @@ import java.util.concurrent.atomic.AtomicLong;
 @Service
 public class DownloadCoreService {
 
-    /** 日志对象 */
+    /**
+     * 日志对象
+     */
     private static final Logger log = LoggerFactory.getLogger(DownloadCoreService.class);
 
-    /** 下载任务数据访问接口 */
+    /**
+     * 下载任务数据访问接口
+     */
     @Autowired
     private DownloadTaskMapper taskMapper;
 
-    /** Telegram 配置数据访问接口 */
+    /**
+     * Telegram 配置数据访问接口
+     */
     @Autowired
     private TelegramConfigMapper configMapper;
 
-    /** Telegram 客户端服务（用于调用 TDLib 下载文件） */
+    /**
+     * Telegram 客户端服务（用于调用 TDLib 下载文件）
+     */
     @Autowired
     private TelegramClientService telegramClient;
-    /** Telegram 工具类 */
+    /**
+     * Telegram 工具类
+     */
     @Autowired
     private TelegramUtils telegramUtils;
 
-    /** 下载线程池（动态调整并发数） */
+    /**
+     * 下载线程池（动态调整并发数）
+     */
     private ThreadPoolExecutor executor;
-    /** 当前最大并发数 */
+    /**
+     * 当前最大并发数
+     */
     private int currentMaxConcurrent = 5;
     // 下载任务队列：新任务和恢复的任务都加入队列，由消费者线程分发到线程池
-    /** 下载任务队列（链表阻塞队列） */
+    /**
+     * 下载任务队列（链表阻塞队列）
+     */
     private final LinkedBlockingQueue<DownloadTask> downloadQueue = new LinkedBlockingQueue<>();
     // 正在运行的任务ID集合（用于判断任务是否已在队列或执行中，防止重复）
-    /** 正在队列或运行中的任务 ID 集合（防止重复添加） */
+    /**
+     * 正在队列或运行中的任务 ID 集合（防止重复添加）
+     */
     private final Set<Long> queuedOrRunning = ConcurrentHashMap.newKeySet();
-    /** 运行中的任务 Future 对象（用于取消任务） */
+    /**
+     * 运行中的任务 Future 对象（用于取消任务）
+     */
     private final Map<Long, Future<?>> runningTasks = new ConcurrentHashMap<>();
-    /** 全局暂停标志 */
+    /**
+     * 全局暂停标志
+     */
     private final AtomicBoolean paused = new AtomicBoolean(false);
-    /** 队列消费者是否已启动 */
+    /**
+     * 队列消费者是否已启动
+     */
     private volatile boolean consumerStarted = false;
 
-    /** 总下载字节数 */
+    /**
+     * 总下载字节数
+     */
     private final AtomicLong totalDownloaded = new AtomicLong(0);
-    /** 总上传字节数 */
+    /**
+     * 总上传字节数
+     */
     private final AtomicLong totalUploaded = new AtomicLong(0);
-    /** 全局下载速度（字节/秒） */
+    /**
+     * 全局下载速度（字节/秒）
+     */
     private final AtomicLong downloadSpeed = new AtomicLong(0);
-    /** 全局上传速度（字节/秒） */
+    /**
+     * 全局上传速度（字节/秒）
+     */
     private final AtomicLong uploadSpeed = new AtomicLong(0);
 
     // 实时速度记录（不存数据库，只在内存中维护）
     // key: taskId, value: [lastBytes, lastTime] 用于计算瞬时速度
-    /** 任务速度追踪器（内存中维护，不持久化） */
+    /**
+     * 任务速度追踪器（内存中维护，不持久化）
+     */
     private final Map<Long, long[]> taskSpeedTracker = new ConcurrentHashMap<>();
 
-    /** 上次计算的字节数（用于速度计算） */
+    /**
+     * 上次计算的字节数（用于速度计算）
+     */
     private long lastBytes = 0;
-    /** 上次计算的时间（用于速度计算） */
+    /**
+     * 上次计算的时间（用于速度计算）
+     */
     private long lastTime = System.currentTimeMillis();
 
     /**
@@ -120,7 +160,7 @@ public class DownloadCoreService {
      * <p>
      * 从内存中的 taskSpeedTracker 获取速度，不查询数据库。
      * </p>
-     * 
+     *
      * @return Map，key 为任务 ID，value 为速度（字节/秒）
      */
     public Map<Long, Long> getAllTaskSpeeds() {
@@ -169,7 +209,7 @@ public class DownloadCoreService {
      * <p>
      * 当前端修改配置时调用此方法。
      * </p>
-     * 
+     *
      * @param newSize 新的并发数（必须 ≥ 1）
      */
     public void updateConcurrency(int newSize) {
@@ -255,7 +295,7 @@ public class DownloadCoreService {
      *   <li>否则，标记为 QUEUED 并加入 downloadQueue</li>
      * </ol>
      * </p>
-     * 
+     *
      * @param task 下载任务对象
      */
     public void startDownload(DownloadTask task) {
@@ -291,7 +331,7 @@ public class DownloadCoreService {
      *   <li>更新数据库状态为 PAUSED</li>
      * </ol>
      * </p>
-     * 
+     *
      * @param taskId 要停止的任务 ID
      */
     public void stopDownload(Long taskId) {
@@ -319,7 +359,7 @@ public class DownloadCoreService {
      * 将任务的 isStopTransmission 设为 false，状态设为 PENDING，
      * 然后调用 startDownload() 重新加入队列。
      * </p>
-     * 
+     *
      * @param taskId 要恢复的任务 ID
      */
     public void resumeTask(Long taskId) {
@@ -367,8 +407,7 @@ public class DownloadCoreService {
         paused.set(false);
         log.info("已恢复所有下载");
         // 查找所有 PENDING 状态的任务，重新加入队列
-        List<DownloadTask> pendingTasks = taskMapper.findByStatuses(
-                List.of(DownloadStatus.PENDING.name()));
+        List<DownloadTask> pendingTasks = taskMapper.findByStatuses(List.of(DownloadStatus.PENDING.name()));
         for (DownloadTask t : pendingTasks) {
             if (!queuedOrRunning.contains(t.getId())) {
                 t.setStatus(DownloadStatus.QUEUED.name());
@@ -389,7 +428,7 @@ public class DownloadCoreService {
      *   <li>如果追踪器没有数据，使用全局增量计算</li>
      * </ul>
      * </p>
-     * 
+     *
      * @return DownloadProgressDto 包含总下载量、总上传量、下载速度、上传速度等
      */
     public DownloadProgressDto getGlobalProgress() {
@@ -416,10 +455,7 @@ public class DownloadCoreService {
             lastTime = now;
         }
 
-        return new DownloadProgressDto(
-                totalDownloaded.get(), totalUploaded.get(),
-                downloadSpeed.get(), uploadSpeed.get(),
-                runningTasks.size(), null, null, 0L, 0L, 0.0);
+        return new DownloadProgressDto(totalDownloaded.get(), totalUploaded.get(), downloadSpeed.get(), uploadSpeed.get(), runningTasks.size(), null, null, 0L, 0L, 0.0);
     }
 
     // ==================== 内部执行逻辑 ====================
@@ -437,7 +473,7 @@ public class DownloadCoreService {
      *   <li>如果配置了云盘上传，调用 CloudDriveService 上传</li>
      * </ol>
      * </p>
-     * 
+     *
      * @param task 下载任务对象
      */
     private void executeDownload(DownloadTask task) {
@@ -476,42 +512,41 @@ public class DownloadCoreService {
             long taskId = task.getId();
             long[] lastSave = {0L, 0L}; // [lastSavedDownloaded, lastSaveTimeMs]
             long[] speedData = {0L, 0L, 0L}; // [lastBytes, lastTime, lastSpeed] 用于计算瞬时速度
-            TelegramClientService.DownloadResult result = telegramClient.downloadMessageFile(msg,
-                    (downloadedSize, fileSize) -> {
-                        try {
-                            long now = System.currentTimeMillis();
-                            long lastSaved = lastSave[0];
-                            long lastTimeMs = lastSave[1];
+            TelegramClientService.DownloadResult result = telegramClient.downloadMessageFile(msg, (downloadedSize, fileSize) -> {
+                try {
+                    long now = System.currentTimeMillis();
+                    long lastSaved = lastSave[0];
+                    long lastTimeMs = lastSave[1];
 
-                            // 更新实时速度追踪器
-                            long delta = downloadedSize - speedData[0];
-                            long elapsed = now - speedData[1];
-                            long instantSpeed = speedData[2];
-                            if (elapsed > 0 && delta > 0) {
-                                instantSpeed = delta * 1000 / elapsed; // bytes/s
-                                speedData[2] = instantSpeed;
-                            }
-                            speedData[0] = downloadedSize;
-                            speedData[1] = now;
-                            taskSpeedTracker.put(taskId, new long[]{instantSpeed, now, downloadedSize});
+                    // 更新实时速度追踪器
+                    long delta = downloadedSize - speedData[0];
+                    long elapsed = now - speedData[1];
+                    long instantSpeed = speedData[2];
+                    if (elapsed > 0 && delta > 0) {
+                        instantSpeed = delta * 1000 / elapsed; // bytes/s
+                        speedData[2] = instantSpeed;
+                    }
+                    speedData[0] = downloadedSize;
+                    speedData[1] = now;
+                    taskSpeedTracker.put(taskId, new long[]{instantSpeed, now, downloadedSize});
 
-                            // 节流：进度变化 > 5% 或 距上次保存 > 2秒
-                            boolean progressChanged = fileSize > 0 && (downloadedSize - lastSaved) * 100 / fileSize >= 5;
-                            boolean timeExpired = now - lastTimeMs > 2000;
-                            if (progressChanged || timeExpired || downloadedSize == fileSize) {
-                                DownloadTask task2 = taskMapper.findById(taskId);
-                                if (task2 != null) {
-                                    task2.setDownloadedSize(downloadedSize);
-                                    task2.setFileSize(fileSize);
-                                    taskMapper.update(task2);
-                                }
-                                lastSave[0] = downloadedSize;
-                                lastSave[1] = now;
-                            }
-                        } catch (Exception e) {
-                            log.debug("更新进度失败 taskId={}: {}", taskId, e.getMessage());
+                    // 节流：进度变化 > 5% 或 距上次保存 > 2秒
+                    boolean progressChanged = fileSize > 0 && (downloadedSize - lastSaved) * 100 / fileSize >= 5;
+                    boolean timeExpired = now - lastTimeMs > 2000;
+                    if (progressChanged || timeExpired || downloadedSize == fileSize) {
+                        DownloadTask task2 = taskMapper.findById(taskId);
+                        if (task2 != null) {
+                            task2.setDownloadedSize(downloadedSize);
+                            task2.setFileSize(fileSize);
+                            taskMapper.update(task2);
                         }
-                    });
+                        lastSave[0] = downloadedSize;
+                        lastSave[1] = now;
+                    }
+                } catch (Exception e) {
+                    log.debug("更新进度失败 taskId={}: {}", taskId, e.getMessage());
+                }
+            });
 
             if (result == null) {
                 log.info("消息无媒体文件，跳过: msgId={}", msg.id);
@@ -547,8 +582,7 @@ public class DownloadCoreService {
             }
 
             // 获取保存路径
-            String targetDir = savePath != null && !savePath.isEmpty() ? savePath
-                    : result.localPath().substring(0, result.localPath().lastIndexOf(File.separator) + 1);
+            String targetDir = savePath != null && !savePath.isEmpty() ? savePath : result.localPath().substring(0, result.localPath().lastIndexOf(File.separator) + 1);
             File targetDirFile = new File(targetDir);
             if (!targetDirFile.exists()) {
                 targetDirFile.mkdirs();
@@ -566,20 +600,24 @@ public class DownloadCoreService {
 
             // 如果配置了独立的保存路径，将文件移动过去
             if (savePath != null && !savePath.isEmpty() && !savePath.equals(result.localPath().substring(0, result.localPath().lastIndexOf(File.separator) + 1))) {
-
-                try{
-                   boolean d= tempFile.renameTo(targetFile);
-                    if (d) {
-                        newLocalPath = targetFile.getAbsolutePath();
-                        Files.setLastModifiedTime(targetFile.toPath(), FileTime.from(Instant.now()));
-                        log.info("文件移动到保存目录: {} → {}", result.localPath(), newLocalPath);
-                    } else {
-                        log.warn("文件移动失败，使用临时路径: {}", result.localPath());
-                        newLocalPath = result.localPath();
+                try {
+                    Files.move(tempFile.toPath(), targetFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                    newLocalPath = targetFile.getAbsolutePath();
+                    Files.setLastModifiedTime(targetFile.toPath(), FileTime.from(Instant.now()));
+                    log.info("文件移动到保存目录: {} → {}", result.localPath(), newLocalPath);
+                } catch (Exception fe) {
+                    log.error("文件移动失败,改为复制", fe);
+                    // 复制文件（支持大文件的高效复制）
+                    try (var in = Files.newInputStream(tempFile.toPath());
+                         var out = Files.newOutputStream(targetFile.toPath())) {
+                        in.transferTo(out); // Java 9+ 高效传输方法
                     }
-                }catch (Exception fe){
-                    log.warn("文件移动失败，使用临时路径: {}", result.localPath(),fe);
-                    log.error("文件移动失败",fe);
+
+                    // 复制成功后删除源文件
+                    Files.delete(tempFile.toPath());
+
+                    newLocalPath = targetFile.getAbsolutePath();
+
 
                 }
 
@@ -587,16 +625,21 @@ public class DownloadCoreService {
                 // 同目录重命名
                 File oldFile = new File(result.localPath());
                 File newFile = new File(newLocalPath.substring(0, newLocalPath.lastIndexOf(File.separator) + 1) + newFileName);
-                try{
-                    if (oldFile.renameTo(newFile)) {
-                        Files.setLastModifiedTime(newFile.toPath(), FileTime.from(Instant.now()));
-                        newLocalPath = newFile.getAbsolutePath();
-                        log.info("文件重命名: {} → {}", result.fileName(), newFileName);
-                    } else {
-                        log.warn("文件重命名失败，使用原文件名: {}", result.localPath());
-                    }
+                try {
+                    Files.move(oldFile.toPath(), newFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                    Files.setLastModifiedTime(newFile.toPath(), FileTime.from(Instant.now()));
+                    newLocalPath = newFile.getAbsolutePath();
+                    log.info("文件重命名: {} → {}", result.fileName(), newFileName);
                 } catch (Exception e) {
-                    log.warn("文件重命名失败，使用原文件名: {}", result.localPath(),e);
+                    log.warn("文件重命名失败,改为复制", e);
+                    // 复制文件（支持大文件的高效复制）
+                    try (var in = Files.newInputStream(oldFile.toPath());
+                         var out = Files.newOutputStream(newFile.toPath())) {
+                        in.transferTo(out); // Java 9+ 高效传输方法
+                    }
+                    // 复制成功后删除源文件
+                    Files.delete(oldFile.toPath());
+
                 }
 
             }
@@ -610,8 +653,7 @@ public class DownloadCoreService {
             task.setSuccessTask(task.getSuccessTask() + 1);
 
             totalDownloaded.addAndGet(result.fileSize());
-            log.info("下载完成: {} → {} ({})",
-                    result.fileName(), result.localPath(), fmtSize(result.fileSize()));
+            log.info("下载完成: {} → {} ({})", result.fileName(), result.localPath(), fmtSize(result.fileSize()));
 
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
